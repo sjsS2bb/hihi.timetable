@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>반별 시간표 알리미</title>
+    <style>
+        :root { --primary: #4f46e5; --secondary: #ec4899; --bg: #f1f5f9; }
+        body { font-family: 'Pretendard', -apple-system, sans-serif; background: var(--bg); margin: 0; padding: 15px; display: flex; justify-content: center; }
+        .container { width: 100%; max-width: 500px; background: white; padding: 20px; border-radius: 20px; box-shadow: 0 10px 25px rgba(0,0,0,0.1); }
+        h2 { text-align: center; color: #1e293b; margin-bottom: 20px; }
+        
+        .input-group { display: flex; flex-direction: column; gap: 10px; margin-bottom: 20px; }
+        .row { display: flex; gap: 8px; }
+        select, input { padding: 12px; border: 2px solid #e2e8f0; border-radius: 10px; outline: none; font-size: 16px; transition: border 0.2s; }
+        select { width: 100px; background: #fff; cursor: pointer; }
+        input { flex: 1; }
+        input:focus, select:focus { border-color: var(--primary); }
+        
+        button { width: 100%; padding: 14px; background: var(--primary); color: white; border: none; border-radius: 10px; font-weight: bold; cursor: pointer; font-size: 16px; }
+        button:active { opacity: 0.8; }
+
+        table { width: 100%; border-collapse: separate; border-spacing: 3px; table-layout: fixed; margin-top: 10px; }
+        th { background: #f8fafc; color: #64748b; padding: 8px 2px; border-radius: 6px; font-size: 12px; }
+        td { background: #ffffff; border: 1px solid #f1f5f9; padding: 10px 2px; text-align: center; border-radius: 6px; height: 65px; font-size: 13px; vertical-align: middle; word-break: keep-all; }
+        
+        .period-label { background: #f1f5f9; color: #94a3b8; font-weight: bold; width: 40px; font-size: 11px; }
+        .elective-a { background: #eef2ff !important; color: var(--primary); font-weight: bold; border: 2px solid #c7d2fe !important; }
+        .elective-b { background: #fdf2f8 !important; color: var(--secondary); font-weight: bold; border: 2px solid #fbcfe8 !important; }
+        .teacher { display: block; font-size: 10px; color: #94a3b8; margin-top: 2px; font-weight: normal; }
+        
+        #loading { text-align: center; color: #64748b; padding: 20px; display: none; }
+        #resultArea { display: none; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2>📅 반별 시간표 조회</h2>
+    
+    <div class="input-group">
+        <div class="row">
+            <select id="classSelect">
+                <option value="0">1반</option>
+                <option value="886335776">2반</option>
+                <option value="1712164104">3반</option>
+                <option value="2060912907">4반</option>
+                <option value="291440786">5반</option>
+            </select>
+            <input type="text" id="nameInput" placeholder="이름을 입력하세요">
+        </div>
+        <button onclick="fetchAndRender()">시간표 확인하기</button>
+    </div>
+
+    <div id="loading">데이터를 분석 중입니다...</div>
+
+    <div id="resultArea">
+        <h4 id="userName" style="margin: 0 0 10px 5px; color: #475569;"></h4>
+        <table>
+            <thead>
+                <tr>
+                    <th style="width:12%">교시</th><th>월</th><th>화</th><th>수</th><th>목</th><th>금</th>
+                </tr>
+            </thead>
+            <tbody id="tableBody"></tbody>
+        </table>
+    </div>
+</div>
+
+<script>
+    const BASE_COMMON_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vS_AvaW4MjB7lhXoN-HEwZqMTyfGEEMP5br6EtcSGvc8oGEGkfo2oyaUvqa2lJ02VeFbbfAlHWq5mgS/pub?output=csv";
+    const PERSONAL_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vQRX7v4RfblossqV11uw7_wii3sGq9hEQcRI17we8YgMi9Z-K3jujv76XiulQ9f3jMMg41a8cbfhPwG/pub?output=csv";
+
+    function parseCSV(text) {
+        const rows = [];
+        let currentRow = [];
+        let currentCell = "";
+        let inQuotes = false;
+        for (let i = 0; i < text.length; i++) {
+            const char = text[i];
+            const nextChar = text[i + 1];
+            if (char === '"' && inQuotes && nextChar === '"') {
+                currentCell += '"'; i++; 
+            } else if (char === '"') {
+                inQuotes = !inQuotes;
+            } else if (char === ',' && !inQuotes) {
+                currentRow.push(currentCell.trim());
+                currentCell = "";
+            } else if ((char === '\r' || char === '\n') && !inQuotes) {
+                if (currentCell || currentRow.length > 0) {
+                    currentRow.push(currentCell.trim());
+                    rows.push(currentRow);
+                    currentRow = [];
+                    currentCell = "";
+                }
+                if (char === '\r' && nextChar === '\n') i++;
+            } else {
+                currentCell += (char === '\n' || char === '\r') ? '🍭' : char;
+            }
+        }
+        if (currentCell || currentRow.length > 0) {
+            currentRow.push(currentCell.trim());
+            rows.push(currentRow);
+        }
+        return rows;
+    }
+
+    async function getCSV(url) {
+        const proxyUrl = `https://corsproxy.io/?${encodeURIComponent(url)}`;
+        try {
+            const resp = await fetch(proxyUrl);
+            const text = await resp.text();
+            return parseCSV(text);
+        } catch (e) { return null; }
+    }
+
+    async function fetchAndRender() {
+        const name = document.getElementById('nameInput').value.trim();
+        const classGid = document.getElementById('classSelect').value;
+        if (!name) return alert("이름을 입력해 주세요.");
+
+        document.getElementById('loading').style.display = 'block';
+        document.getElementById('resultArea').style.display = 'none';
+
+        const [common, personal] = await Promise.all([
+            getCSV(`${BASE_COMMON_URL}&gid=${classGid}`),
+            getCSV(PERSONAL_URL)
+        ]);
+
+        if (!common || !personal) {
+            document.getElementById('loading').style.display = 'none';
+            return alert("데이터를 불러오지 못했습니다.");
+        }
+
+        const myInfo = personal.find(row => row.some(cell => cell.replace(/🍭/g, '') === name));
+        if (!myInfo) {
+            document.getElementById('loading').style.display = 'none';
+            return alert("학생 정보를 찾을 수 없습니다.");
+        }
+        const nIdx = myInfo.findIndex(cell => cell.replace(/🍭/g, '') === name);
+        const myElectives = { 
+            "A_선택": (myInfo[nIdx+1] || ""), 
+            "B_선택": (myInfo[nIdx+2] || "") 
+        };
+
+        const tbody = document.getElementById('tableBody');
+        tbody.innerHTML = "";
+        
+        // i는 교시(1~7교시), j는 요일(월~금)
+        // common 시트의 0번째 줄이 요일 제목이라면 i+1로 수정이 필요할 수 있습니다.
+        for (let i = 0; i < 7; i++) { 
+            let tr = document.createElement('tr');
+            
+            // 교시 레이블
+            let pTd = document.createElement('td');
+            pTd.className = 'period-label';
+            pTd.innerText = i + 1;
+            tr.appendChild(pTd);
+
+            for (let j = 0; j < 5; j++) {
+                let td = document.createElement('td');
+                
+                let cellRaw = (common[i] && common[i][j]) ? common[i][j] : "";
+                let cellText = "";
+
+                // 선택 과목 매칭 및 클래스 부여
+                if (cellRaw.includes("A_선택")) {
+                    cellText = myElectives["A_선택"];
+                    td.className = "elective-a";
+                } else if (cellRaw.includes("B_선택")) {
+                    cellText = myElectives["B_선택"];
+                    td.className = "elective-b";
+                } else {
+                    cellText = cellRaw;
+                }
+
+                // 과목명과 선생님 성함 분리 (🍭 또는 공백 기준)
+                let delimiter = cellText.includes('🍭') ? '🍭' : ' ';
+                
+                if (cellText.includes(delimiter)) {
+                    const parts = cellText.split(delimiter);
+                    const subject = parts[0].trim();
+                    const teacher = parts.slice(1).join(' ').replace(/🍭/g, ' ').trim();
+                    td.innerHTML = `${subject}<span class="teacher">${teacher}</span>`;
+                } else {
+                    td.innerText = cellText;
+                }
+                
+                tr.appendChild(td);
+            }
+            tbody.appendChild(tr);
+        }
+
+        document.getElementById('userName').innerText = `✨ ${name} 학생의 시간표`;
+        document.getElementById('loading').style.display = 'none';
+        document.getElementById('resultArea').style.display = 'block';
+    }
+</script>
+</body>
+</html>
